@@ -13,7 +13,7 @@ impact of international supply chain disruptions.
 
 ### Interactive Report
 
-[View Interactive Website](https://lboodram26.github.io/DATA608_Story6/)
+[View Interactive Website](https://lboodram26.github.io/DATA608_Story6/Story6.html)
 
 ### Tools Used
 
