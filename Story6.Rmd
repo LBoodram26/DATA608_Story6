@@ -1,0 +1,222 @@
+---
+title: "America's Hidden Dependencies"
+subtitle: "DATA 608 | Story 6 | Critical minerals and supply security"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    theme: flatly
+    code_folding: hide
+    self_contained: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo=TRUE, message=FALSE, warning=FALSE, fig.width=9, fig.height=5)
+library(readxl)
+library(ggplot2)
+library(dplyr)
+library(DT)
+library(plotly)
+library(maps)
+file <- 'Story6_Critical_Minerals_Working_Catalog.xlsx'
+m <- read_excel(file, sheet='Mineral Catalog', col_types='text')
+names(m) <- c('Mineral','Basis','Reliance','Sources','Status','Reference')
+s <- read_excel(file, sheet='Supplier Detail')
+names(s) <- c('Mineral','Basis','Country','Relationship','Reliability','Share','Reference')
+s$Share <- as.numeric(s$Share)
+# Supplemental source evidence; production origins are not U.S. import shares.
+pgm_ref <- 'https://matthey.com/en/pgm-market-report-2022'
+rh_ref <- 'https://wits.worldbank.org/trade/comtrade/en/country/USA/year/2022/tradeflow/Imports/partner/ALL/product/711031'
+extra <- data.frame(Mineral=c('Iridium','Ruthenium',rep('Rhodium',5)),
+ Basis=c(rep('Primary production (2022 market report)',2),rep('2022 unwrought/powder imports (HS 711031)',5)),
+ Country=c('South Africa','South Africa','South Africa','Germany','Belgium','United Kingdom','Russia'),
+ Relationship=c(rep('Neutral / other',3),rep('Ally',3),'Competitor'),
+ Reliability=c(rep('Uncertain',3),rep('Higher',3),'Lower'), Share=NA_real_,
+ Reference=c(rep(pgm_ref,2),rep(rh_ref,5)))
+s <- bind_rows(s,extra)
+m$Sources[m$Mineral %in% c('Iridium','Ruthenium')] <- 'South Africa (primary production; import origins not established)'
+m$Sources[m$Mineral=='Rhodium'] <- 'South Africa, Germany, Belgium, United Kingdom, Russia (2022 imports; selected major sources)'
+m$Basis[m$Mineral %in% c('Iridium','Ruthenium')] <- 'Primary production; individual U.S. import reliance unknown'
+m$Basis[m$Mineral=='Rhodium'] <- '2022 unwrought/powder imports; reliance unknown'
+m$Reference[m$Mineral %in% c('Iridium','Ruthenium')] <- pgm_ref
+m$Reference[m$Mineral=='Rhodium'] <- rh_ref
+# Avoid interpreting production origins or supplemental trade forms as comparable import records.
+s$Stress_judgment <- case_when(s$Relationship=='Domestic' ~ 'Domestic: operational risk remains',
+ s$Country=='South Africa' ~ 'Elevated: documented power and production interruptions',
+ s$Country=='Russia' ~ 'Elevated: documented logistics and commercial barriers',
+ s$Country=='China' ~ 'Elevated: export restriction exposure',
+ s$Relationship=='Ally' ~ 'Lower geopolitical risk; operational risk unverified',
+ s$Relationship=='Neutral / other' ~ 'Uncertain: continuity under stress not established',
+ TRUE ~ 'Unknown: insufficient country detail')
+s$Evidence <- case_when(s$Country %in% c('South Africa','Russia') ~ pgm_ref,
+ s$Country=='China' ~ 'https://www.usgs.gov/news/national-news-release/usgs-critical-minerals-study-bans-gallium-and-germanium-exports-could',
+ TRUE ~ 'Analytical assumption; no country-specific evidence assessed')
+# Only exact, individual estimates are used in calculations.
+m$Exact <- ifelse(grepl('^[0-9]+$',m$Reliance) & m$Status=='Reported', suppressWarnings(as.numeric(m$Reliance)), NA_real_)
+colors <- c('Ally'='#35796b','Competitor'='#ad423c','Neutral / other'='#c18a36','Domestic'='#426b91','Unclassified region'='#999999')
+theme_set(theme_minimal(base_size=13) + theme(panel.grid.minor=element_blank(), plot.title.position='plot', plot.title=element_text(face='bold',size=14), plot.subtitle=element_text(color='#516979',size=11)))
+```
+
+<style>
+body {color:#243747; line-height:1.65;} h1,h2,h3 {color:#173347;} .main-container {max-width:1150px!important;} .takeaway {background:#eef3f6;border-left:4px solid #35796b;padding:16px;margin:20px 0;} .subtitle {color:#516979;}
+</style>
+
+# 1. Context: Everyday technology depends on minerals we rarely see
+
+Let us imagine that the only issue in a battery manufacturer is the inability to acquire graphite. Even if all other necessary materials were available, production may not occur due to an inability to supply graphite. The lack of a mineral can be a significant limitation to the entire industry, whether it is related to phones or hospital equipment. The issue is the same regardless of what item or product: if something goes wrong in the supply chain, what does it mean?
+
+This story considers the list of 50 minerals on the 2022 U.S. Geological Survey (USGS) critical minerals list. The question we want to ask is: **How vulnerable is the United States if its foreign mineral supplies are interrupted?** The working database incorporates supply estimates from 2022, along with import data primarily from 2018 to 2021. The entries in the database will, however, need to be verified against the relevant USGS materials.
+
+## Storytelling Framework and Audience
+
+For this project, I am using a character-driven narrative
+arc that follows five stages: Context, Conflict, Evidence,
+Consequences, and Resolution.
+
+The main character in my story is the United States and
+its struggle to maintain a reliable supply of critical
+minerals.
+
+My intended audience is U.S. policymakers and government
+decision-makers who want to better understand the risks
+associated with depending on other countries for
+critical minerals.
+
+
+<div style="display:flex;flex-wrap:wrap;gap:15px;margin:25px 0;">
+<div class="takeaway" style="flex:1;min-width:130px"><strong style="font-size:36px">50</strong><br>Critical minerals</div>
+<div class="takeaway" style="flex:1;min-width:130px"><strong style="font-size:36px;color:#ad423c">12</strong><br>Fully import reliant</div>
+<div class="takeaway" style="flex:1;min-width:130px"><strong style="font-size:36px;color:#ad423c">86%</strong><br>Majority import reliant</div>
+</div>
+Source: USGS Mineral Commodity Summaries 2023, 2022 aggregate estimates (12 + 31 = 43 of 50).
+
+# 2. Conflict: Domestic supply cannot meet every mineral need
+
+```{r dependency}
+# Aggregate figures from the working catalog's USGS summary.
+a <- data.frame(Category=factor(c('100% reliant','Over 50%, below 100%','Remaining'), levels=c('Remaining','Over 50%, below 100%','100% reliant')), Minerals=c(12,31,7))
+ggplot(a,aes(Category,Minerals,fill=Category)) + geom_col(width=.65,show.legend=FALSE) + geom_text(aes(label=paste0(Minerals,' minerals')),hjust=-.1,fontface='bold') + coord_flip() + scale_y_continuous(limits=c(0,42)) + scale_fill_manual(values=c('Remaining'='#c6cdd3','Over 50%, below 100%'='#ad423c','100% reliant'='#ad423c')) + labs(title='86% of critical minerals relied on imports for most U.S. needs',subtitle='43 of 50 minerals, including 12 with complete import reliance (2022)', x=NULL,y='Number of minerals',caption='Source: USGS Mineral Commodity Summaries 2023; aggregate figures in working catalog.')
+```
+
+<div class="takeaway">The opening figures suggest that import dependence is widespread. However, dependence alone does not explain whether a supply chain is fragile. We also need to know who supplies it.</div>
+
+```{r exact-reliance}
+p <- m %>% filter(!is.na(Exact)) %>% arrange(desc(Exact),Mineral) %>% slice_head(n=18)
+ggplot(p,aes(reorder(Mineral,Exact),Exact,fill=Exact==100)) + geom_col(show.legend=FALSE) + geom_text(aes(label=paste0(Exact,'%')),hjust=-.15,size=3.5) + geom_hline(yintercept=50,linetype='dashed',color='#777777') + scale_fill_manual(values=c('TRUE'='#ad423c','FALSE'='#9baeba')) + coord_flip() + scale_y_continuous(limits=c(0,115)) + labs(title=paste0(sum(p$Exact==100),' of these ',nrow(p),' minerals were fully import reliant'),subtitle='Red = 100% reliance; dashed line = 50% reliance',x=NULL,y='Net import reliance (%)',caption='Working catalog; exact individual estimates only. Group proxies and bounds excluded.')
+```
+
+# 3. Evidence: The risk depends on who supplies the minerals
+
+We classify countries using a provisional geopolitical rule: selected security partners are allies, China and Russia are competitors, and other countries are neutral/other. These labels are analytical assumptions, not official ratings. Domestic sources and unresolved regions are separately marked. Reliability is an assumed stress judgment, not a probability of disruption.
+
+## A global supply network creates different kinds of risk
+
+```{r world-map, fig.height=5.5}
+world <- map_data('world')
+country_key <- s %>% filter(!Relationship %in% c('Unclassified region')) %>% distinct(Country,Relationship) %>%
+ mutate(region=case_when(Country=='United States' ~ 'USA', Country=='United Kingdom' ~ 'UK', TRUE ~ Country)) %>% select(region,Relationship)
+map_df <- left_join(world,country_key,by='region')
+ggplot(map_df,aes(long,lat,group=group,fill=Relationship)) + geom_polygon(color='white',linewidth=.12) +
+ coord_quickmap(xlim=c(-180,180),ylim=c(-60,85)) + scale_fill_manual(values=colors,na.value='#e2e8ed',na.translate=TRUE,labels=function(x) ifelse(is.na(x),'Not listed',x)) +
+ geom_label(data=data.frame(long=c(105,95),lat=c(35,60),label=c('China','Russia')),aes(long,lat,label=label),inherit.aes=FALSE,size=3,color='#ad423c',fill='white',label.size=0) + theme_void(base_size=12) + theme(legend.position='bottom',plot.title=element_text(face='bold')) + labs(title='U.S. mineral sources include China and Russia as well as allies',subtitle='Red highlights the two countries classified as competitors in this analysis',fill=NULL,caption='Catalog countries, including supplemental production origins. Color indicates relationship, not volume or reliability.')
+```
+
+The map shows where the listed sources are located. To understand concentration, we next count how often countries appear and examine the available import shares.
+
+```{r suppliers}
+# Count distinct reporting units, not repeated rare-earth proxy records.
+u <- s %>% filter(!grepl('Primary production|HS 711031',Basis), !is.na(Country), !Relationship %in% c('Domestic','Unclassified region')) %>% mutate(Unit=ifelse(grepl('group proxy',Basis),'Rare earth group',Mineral)) %>% distinct(Unit,Country,Relationship)
+c <- u %>% count(Country,Relationship, name='Units') %>% arrange(desc(Units),Country) %>% slice_head(n=15)
+ggplot(c,aes(reorder(Country,Units),Units,fill=Relationship)) + geom_col() + geom_text(aes(label=Units),hjust=-.2,size=3.5,fontface='bold') + coord_flip() + scale_y_continuous(expand=expansion(mult=c(0,.15))) + scale_fill_manual(values=colors) + labs(title=paste0(c$Country[1],' appears in the most listed reporting units (',c$Units[1],')'),subtitle='Counts measure how frequently suppliers appear, not import volume',x=NULL,y='Distinct mineral reporting units',fill='Relationship',caption='Counts of listed origins, not trade volumes. Rare-earth proxy counted once.')
+```
+
+```{r concentration}
+q <- s %>% filter(!is.na(Share), !grepl('group proxy',Basis), Share>=0,Share<=1) %>% group_by(Mineral) %>% slice_max(Share,n=1,with_ties=FALSE) %>% ungroup() %>% arrange(desc(Share)) %>% slice_head(n=12)
+ggplot(q,aes(reorder(Mineral,Share),100*Share,fill=Relationship)) + geom_col() + geom_text(aes(label=paste0(Country,' ',round(100*Share),'%')),hjust=-.08,color='#243747',size=3.2) + coord_flip() + scale_y_continuous(limits=c(0,135),breaks=seq(0,100,20)) + scale_fill_manual(values=colors) + labs(title=paste0(q$Country[1],' supplies ',round(100*q$Share[1]),'% of listed ',tolower(q$Mineral[1]),' imports'),subtitle='High concentration creates exposure even when a supplier is an ally',x=NULL,y='Largest known listed import share (%)',fill='Relationship',caption='Preliminary catalog shares; missing shares may change the ranking.')
+```
+
+<div class="takeaway">A friendly trading relationship does not guarantee continuous supply. Natural disasters, transport disruptions and production failures can affect allies too.</div>
+
+## Reliability under stress is not the same as political friendship
+
+| Judgment | Basis |
+|---|---|
+| Lower geopolitical risk | Selected U.S. security partners; continuity is not guaranteed. |
+| Elevated | Evidence of export restrictions, logistical barriers or production interruptions. |
+| Uncertain | Other suppliers without sufficient evidence of continuity under stress. |
+| Unknown | Country or source information is incomplete. |
+
+Johnson Matthey's 2022 market report documents Russian shipment difficulties and South African electricity, weather and labor disruptions. The USGS also documents Chinese licensing controls on gallium and germanium introduced in 2023. The latter is a later example of how the 2022 baseline can be stressed, not evidence that the controls existed in 2022. These country-level signals are screening judgments, not mineral-specific failure probabilities.
+
+```{r reliability}
+review <- s %>% filter(!Relationship %in% c('Domestic','Unclassified region')) %>% distinct(Country,Relationship,Stress_judgment)
+datatable(review,rownames=FALSE,options=list(pageLength=8,scrollX=TRUE))
+```
+
+# 4. Consequences: What if a major supplier stops exporting?
+
+The following stress test estimates exposure as net import reliance multiplied by the supplier's share of imports and the assumed fraction disrupted. It assumes no immediate replacement suppliers, inventory releases or demand changes. It is a simplified scenario, not a prediction of physical shortages.
+
+```{r stress-test}
+r <- s %>% inner_join(m %>% select(Mineral,Exact),by='Mineral') %>% filter(!is.na(Exact),!is.na(Share),Share>=0,Share<=1,!grepl('group proxy',Basis)) %>% mutate(Exposure=Exact*Share,Label=paste(Mineral,Country,sep=' — ')) %>% arrange(desc(Exposure)) %>% slice_head(n=15)
+# Interactive chart: choose the assumed severity using the dropdown.
+severity <- c(.25,.5,.75,1)
+stress_title <- function(z) paste0(r$Label[1], ': ',round(r$Exposure[1]*z,1),'% of consumption exposed<br><sup>Largest modeled exposure among records with complete inputs</sup>')
+p <- plot_ly(r, x=~Exposure, y=~Label, type='bar', orientation='h', marker=list(color=c('#ad423c',rep('#aebbc6',nrow(r)-1))), text=~paste0(round(Exposure,1),'%'),textposition='outside',cliponaxis=FALSE,hovertemplate='%{y}: %{x:.1f}%<extra></extra>')
+p %>% layout(title=list(text=stress_title(1),font=list(size=15)), xaxis=list(title='Estimated exposure (% of apparent consumption)',range=c(0,112),tickvals=seq(0,100,20)),yaxis=list(title='',automargin=TRUE,categoryorder='array',categoryarray=rev(r$Label)),margin=list(l=180,t=125,r=40),updatemenus=list(list(type='dropdown',active=3,x=0,y=1.12,buttons=lapply(severity,function(z) list(method='update',args=list(list(x=list(r$Exposure*z),text=list(paste0(round(r$Exposure*z,1),'%'))),list(title=list(text=stress_title(z),font=list(size=15)))),label=paste0(z*100,'% disruption'))))))
+```
+
+The chart excludes missing shares, bounded reliance figures and individual rare-earth proxies. The ranking only covers records where both inputs are available.
+
+### Why a disruption matters
+
+| Mineral | Example use | Potential consequence |
+|---|---|---|
+| Graphite | Battery anodes | Battery manufacturing delays |
+| Gallium | Semiconductor materials | Electronics supply constraints |
+| Cobalt | Rechargeable batteries and superalloys | Battery and aerospace production delays |
+| Titanium | Aerospace components | Manufacturing bottlenecks |
+| Rare earth elements | Magnets, electronics and other applications | Constraints on selected technology supply chains |
+
+```{r industry-impact, fig.height=4}
+impact <- data.frame(Mineral=c('Graphite','Gallium','Cobalt','Cobalt','Titanium','Rare earths','Rare earths'), Sector=c('Batteries','Electronics','Batteries','Aerospace','Aerospace','Electronics','Magnets / motors'))
+ggplot(impact,aes(Sector,Mineral)) + geom_tile(aes(fill=Mineral %in% c('Cobalt','Rare earths')),color='white',width=.9,height=.9,show.legend=FALSE) + scale_fill_manual(values=c('TRUE'='#ad423c','FALSE'='#35796b')) + geom_text(label='Used in',color='white',size=3.5) + theme_minimal(base_size=12) + theme(panel.grid=element_blank(),axis.text.x=element_text(angle=20,hjust=1)) + labs(title='Cobalt and rare earths each connect two selected applications',subtitle='Red cells highlight minerals with two illustrated applications',x=NULL,y=NULL,caption='Selected qualitative links; blank cells do not establish absence of use.')
+```
+
+These are qualitative examples, not measured industry losses. See the USGS commodity chapters for uses.
+
+# 5. Resolution: Security requires more than a friendly supplier
+
+Return to the battery factory in our opening: replacing one missing input may matter more than increasing supplies of materials the factory already has. The opening statistic — 43 of 50 minerals with majority import reliance — establishes the scale of exposure, while the supplier comparison shows why diversification matters even among friendly countries. The story suggests that resilience depends on multiple factors: reliance on imports, concentration of suppliers, reliability under stress and the ability to replace lost supply. Potential responses include diversifying suppliers, expanding domestic production and processing where feasible, recycling and maintaining strategic inventories. The working catalog cannot establish the cost or feasibility of these options.
+
+# 6. Explore the reference catalog
+
+Search the catalog for any of the 50 minerals. Group proxies and missing values are labeled rather than treated as exact or zero.
+
+```{r catalog}
+datatable(m %>% select(-Exact),filter='top',rownames=FALSE,options=list(pageLength=10,scrollX=TRUE))
+```
+
+### Supplier detail and reliability
+
+```{r supplier-table}
+datatable(s %>% mutate(Share=ifelse(is.na(Share),'Unknown',paste0(round(100*Share,1),'%'))),filter='top',rownames=FALSE,options=list(pageLength=10,scrollX=TRUE))
+```
+
+# Methodology and references
+
+- [USGS 2022 critical minerals list](https://www.usgs.gov/news/national-news-release/us-geological-survey-releases-2022-list-critical-minerals)
+- [USGS Mineral Commodity Summaries 2023](https://pubs.usgs.gov/periodicals/mcs2023/mcs2023.pdf)
+- [USGS 2023 data release](https://www.usgs.gov/data/us-geological-survey-mineral-commodity-summaries-2023-data-release)
+
+- [Johnson Matthey 2022 PGM market report and summary](https://matthey.com/en/pgm-market-report-2022)
+- [World Bank WITS: 2022 U.S. rhodium imports](https://wits.worldbank.org/trade/comtrade/en/country/USA/year/2022/tradeflow/Imports/partner/ALL/product/711031)
+- [USGS: gallium and germanium export restrictions](https://www.usgs.gov/news/national-news-release/usgs-critical-minerals-study-bans-gallium-and-germanium-exports-could)
+
+- OpenAI. (2026). [ChatGPT](https://chatgpt.com/). Used for assistance with R coding, troubleshooting errors.
+
+```{r methodology}
+datatable(read_excel(file,sheet='Methodology'),rownames=FALSE,options=list(dom='t',paging=FALSE,scrollX=TRUE))
+```
+
+**Limitations:** This is a preliminary analysis. Additional data indicate South Africa is the key producing country for iridium and ruthenium; the supplemental data also identify major sources for rhodium imports in 2022. The U.S. import share of iridium and ruthenium is unknown; as a result, supplementary records are not part of quantitative exposure calculations. The Excel Workbook represents the raw working catalog with supplement data from the R scripts. Import source need not refer to mining source; all classifications by country and reliability are tentative; verification of data by origin source and remaining proportions should occur before submission. Import share and reliance represent data from different time periods, hence this is only a qualitative analysis.
